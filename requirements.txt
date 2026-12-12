@@ -1,4 +1,3 @@
-gradio
+streamlit
 openai
 pydantic
-streamlit
