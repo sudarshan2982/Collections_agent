@@ -19,3 +19,5 @@ graph TD
     G -->|Customer Says Yes| H[Close & Log]
     E -->|Hardship/Question| I[LLM Generates Empathy]
     E -->|Dispute/Already Paid| J[Escalate to Human]
+    
+👉 **[Click here to try the Live Demo on Streamlit](https://collections-ai-agent.streamlit.app/)**
