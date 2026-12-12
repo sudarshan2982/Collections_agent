@@ -19,7 +19,7 @@ client = OpenAI(
     base_url="https://api.groq.com/openai/v1",
     api_key=GROQ_API_KEY,
     timeout=30,
-    max_retries=0,
+    max_retries=0,   # we do our own retries
 )
 MODEL = "openai/gpt-oss-20b"
 
@@ -41,6 +41,12 @@ NEGATE = re.compile(rf"\b(no|not|don{APOS}?t|can{APOS}?t|cannot|never|but|actual
 UNSURE = re.compile(rf"\b(maybe|not sure|unsure|i don{APOS}?t know|let me think|depends)\b", re.I)
 CANT = re.compile(rf"\b(can{APOS}?t|cannot|unable|won{APOS}?t|not able|no way)\b", re.I)
 PAY_INTENT = re.compile(r"\b(pay|paying|send|sending|transfer|deposit|make it|can do|afford)\b", re.I)
+
+# 1. Profanity Filter
+PROFANITY = re.compile(r"\b(fuck|fucking|fucked|shit|bitch|asshole|cunt|dick|pussy|bastard)\b", re.I)
+
+# 2. Refusal to pay filter
+REFUSAL = re.compile(r"\b(won'?t pay|will not pay|refuse to pay|do whatever you want|not paying|aint paying)\b", re.I)
 
 AI_QUESTION = re.compile(
     r"\b(are|r) (you|u) (a |an )?(real |actual )?(bot|robot|ai|machine|person|human|automated)\b"
@@ -101,6 +107,7 @@ def new_session():
         "state": "verify_identity",
         "name_ok": False, "last4_ok": False, "verified": False, "disclosed": False,
         "fail_count": 0, "verify_turns": 0, "model_failures": 0, "last_error": None,
+        "profanity_warnings": 0, "refusal_count": 0,
         "slots": {"amount": None, "date": None},
         "promise": None,
         "history": [{"role": "assistant", "content": GREETING}],
@@ -178,7 +185,6 @@ def parse_when(text):
     t = re.sub(rf"\b({MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", month_day, t)
     t = re.sub(r"\b(\d{1,2})(?:st|nd|rd|th)\b", ordinal, t)
 
-    # Expanded relative dates (in X days, X days, in X weeks, X months, etc.)
     m_days = re.search(rf"\b(?:in\s+)?{NUM_REL}\s+days?\b", t)
     if m_days:
         val = m_days.group(1)
@@ -197,7 +203,7 @@ def parse_when(text):
     if m_months:
         val = m_months.group(1)
         num = int(val) if val.isdigit() else NUM_WORDS[val]
-        found.add(today + datetime.timedelta(days=num * 30)) # Approximate month
+        found.add(today + datetime.timedelta(days=num * 30)) 
         t = re.sub(rf"\b(?:in\s+)?{NUM_REL}\s+months?\b", " ", t)
 
     if re.search(r"\bnext week\b", t):
@@ -249,10 +255,11 @@ def capture_promise(session, amt, dt, user_msg):
 
     today = datetime.date.today()
     
-    # STRICT 7-DAY LIMIT
-    if dt and not (today <= dt <= today + datetime.timedelta(days=7)):
-        return make_result(f"I'm sorry, the maximum deadline we can offer is 7 days. Could you pick a date within the next 7 days?", "negotiate")
-        
+    # 3. ESCALATE IF OVER 30 DAYS
+    if dt and not (today <= dt <= today + datetime.timedelta(days=30)):
+        session["state"] = "escalate"
+        return make_result("I understand you need more time, but that is beyond my authorization limit. I will pass this to a team member to review.", "escalate", objection="custom_deadline_request", escalation_reason="over_30_days")
+
     if amt and amt > FAKE["debt_amount_num"]:
         return make_result(f"That's more than the current balance of {FAKE['debt_amount']}. "
                            f"Could you tell me an amount up to that?", "negotiate")
@@ -397,6 +404,29 @@ def _run_turn(session: dict, user_msg: str) -> dict:
     if state in ["end", "escalate", "close"]:
         return make_result("This chat has ended. Please message us if you need anything else.", state)
 
+    # 1. Profanity Check (1 warning, then ESCALATE)
+    if PROFANITY.search(user_msg):
+        session["profanity_warnings"] += 1
+        if session["profanity_warnings"] >= 2:
+            log_event(session["session_id"], "PROFANITY_ESCALATE")
+            session["state"] = "escalate"
+            return make_result("I am transferring this chat to a human team member. Please hold.", "escalate",
+                               objection="profanity", escalation_reason="profanity")
+        else:
+            return make_result("Please use appropriate language. I want to help resolve this, but I cannot continue if you speak to me that way.", state)
+
+    # 2. Refusal Check (3 strikes, then ESCALATE)
+    if REFUSAL.search(user_msg) and state == "negotiate":
+        session["refusal_count"] += 1
+        if session["refusal_count"] >= 3:
+            log_event(session["session_id"], "REFUSAL_ESCALATE")
+            session["state"] = "escalate"
+            return make_result("I understand you do not wish to resolve this with me. I am transferring you to a human team member who can review your account further.", "escalate",
+                               objection="refusal", escalation_reason="refused_to_pay")
+        else:
+            # Let the LLM handle the 1st and 2nd refusal naturally, but track it.
+            pass
+
     if matches(CONFIG["hard_rules"]["stop_patterns"], user_msg):
         log_event(session["session_id"], "DO_NOT_CONTACT")
         session["state"] = "end"
@@ -495,8 +525,8 @@ STYLE:
 - Do not write dates in your reply.
 
 WHAT YOU MAY OFFER (nothing else):
-- Pay in full, or part now and the rest within 7 days.
-- NEVER offer a deadline longer than 7 days. If they ask for a month, say the maximum we can offer is 7 days.
+- Pay in full, or part now and the rest within 30 days.
+- NEVER offer a deadline longer than 30 days. If they ask for more, say the maximum we can offer is 30 days.
 - Never offer discounts, waivers, settlements, or changes to interest.
 
 YOUR JOB IN THIS CHAT:
@@ -504,6 +534,7 @@ YOUR JOB IN THIS CHAT:
   hardship, questions, hesitation.
 - If they mention hardship (job loss, illness), set objection to "hardship", be kind,
   and ask what amount and date could work for them.
+- If they say "I won't pay" or "do whatever", politely ask them to reconsider. The system will track how many times they say this.
 - Leave promise_amount and promise_date null. Never set next_state to "close".
 {note}
 Current state: {state}. Allowed next states: {allowed_next}.
