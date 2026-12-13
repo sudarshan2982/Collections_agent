@@ -202,7 +202,6 @@ def parse_written_amount(text):
                     break
                 j += 1
             val = total + current
-            # Avoid mistaking bare "a" or "one" (e.g., "a week", "one moment") for $1
             if val >= 20 and has_scale_or_tens:
                 best = float(val)
                 break
@@ -405,7 +404,6 @@ Write ONE short, natural reply (1-2 sentences, plain text, no JSON).
 
 
 def verify_reply(session, user_msg, missing, fallback, alt_fallback, note=""):
-    # Only pass clean recent history so warnings never poison the LLM into refusing to continue
     messages = [{"role": "system", "content": VERIFY_PROMPT.format(missing=missing, note=note)}]
     messages += session["history"][-4:] + [{"role": "user", "content": user_msg}]
     prev_assistant = session["history"][-1]["content"].strip() if session["history"] else ""
@@ -514,8 +512,21 @@ def _run_turn(session: dict, user_msg: str) -> dict:
     if matches(CONFIG["hard_rules"]["stop_patterns"], user_msg):
         log_event(session["session_id"], "DO_NOT_CONTACT")
         session["state"] = "end"
+        ref = session["session_id"].upper()
+        if session["verified"]:
+            reply = (
+                f"Understood, {FAKE['customer_name']}. I have logged your Do-Not-Contact request "
+                f"(Ref: {ref}) and stopped all further messages. We will not reach out again "
+                f"unless you choose to message us first. Take care."
+            )
+        else:
+            reply = (
+                f"Understood. I have logged your Do-Not-Contact request (Ref: {ref}) and "
+                f"removed you from further messages. We will not reach out again unless you "
+                f"choose to message us first. Take care."
+            )
         return make_result(
-            "Understood. I've noted your request and we will stop contacting you. Take care.",
+            reply,
             "end", objection="stop_contacting", escalation_reason="stop_request",
         )
 
@@ -577,14 +588,27 @@ def _run_turn(session: dict, user_msg: str) -> dict:
             "end", objection="wrong_person", escalation_reason="wrong_party",
         )
 
-    # 6. Dispute / Already Paid
-    for label, key in [("dispute", "dispute_patterns"), ("already_paid", "already_paid_patterns")]:
-        if matches(CONFIG["hard_rules"][key], user_msg):
+    # 6. Dispute (escalates anytime, including before verification)
+    if matches(CONFIG["hard_rules"]["dispute_patterns"], user_msg):
+        session["state"] = "escalate"
+        return make_result(
+            "I understand. I'll pass this to a team member who can review it with you.",
+            "escalate", objection="dispute", escalation_reason="dispute",
+        )
+
+    # 7. Already Paid (require verification first; escalate once verified)
+    if matches(CONFIG["hard_rules"]["already_paid_patterns"], user_msg):
+        if session["verified"]:
             session["state"] = "escalate"
             return make_result(
-                "I understand. I'll pass this to a team member who can review it with you.",
-                "escalate", objection=label, escalation_reason=label,
+                "I understand. I'll pass this to a team member who can review your payment record with you.",
+                "escalate", objection="already_paid", escalation_reason="already_paid",
             )
+        missing = "your name" if not session["name_ok"] else "the last 4 digits of your account number"
+        return make_result(
+            f"I'd be happy to get that checked for you, but I need to verify your identity first. Could you share {missing}?",
+            "verify_identity",
+        )
 
     # =====================================================
     # STATE 1: VERIFY IDENTITY
@@ -653,7 +677,7 @@ def _run_turn(session: dict, user_msg: str) -> dict:
         reply = f"Thank you. I've noted ${p['amount']:,.2f} on {pretty_date(p['date'])}. Take care."
         return make_result(reply, "close", promise_amount=p["amount"], promise_date=p["date"])
 
-    # Clear pending promise only if declining/unsure (not if merely asking a question like "wait, what's my balance?")
+    # Clear pending promise only if declining/unsure (not if merely asking a question)
     note = ""
     if pending and (NEGATE.search(user_msg) or UNSURE.search(user_msg)) and amt is None and dt is None and "?" not in user_msg:
         session["promise"] = None
@@ -668,7 +692,7 @@ def _run_turn(session: dict, user_msg: str) -> dict:
         session["state"] = result["next_state"]
         return result
 
-    # Anti-loop stall detector in negotiate (only triggers on long stalled human chats, never in short evals)
+    # Anti-loop stall detector in negotiate
     last_user_msg = session["turns"][-1]["user"].strip().lower() if session["turns"] else ""
     if SMALL_TALK.search(user_msg) or user_msg.strip().lower() == last_user_msg:
         session["stall_count"] += 1
@@ -683,7 +707,7 @@ def _run_turn(session: dict, user_msg: str) -> dict:
             "escalate", objection="cant_pay", escalation_reason="negotiation_stalled",
         )
 
-    # Restrict LLM to negotiate/escalate only (never allow LLM to randomly close or end)
+    # Restrict LLM to negotiate/escalate only
     allowed_next = [s for s in FLOWS.get(state, {}).get("next", ["escalate"]) if s not in ("close", "end")]
     today = datetime.date.today()
 

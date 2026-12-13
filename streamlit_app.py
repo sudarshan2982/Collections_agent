@@ -142,32 +142,46 @@ with col_chat:
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
 
+    if chat_disabled:
+        reason = (st.session_state.last_result or {}).get("escalation_reason")
+        if reason == "stop_request":
+            st.warning(f"🛑 **Do-Not-Contact (DNC) Logged (Ref: `{session['session_id'].upper()}`)** — Outbound messaging stopped. Click **Reset Chat** to run another scenario.")
+        elif session["state"] == "escalate":
+            st.error(f"🚨 **Escalated to Human Specialist** (`{reason or 'review'}`) — Click **Reset Chat** to start a new simulation.")
+        elif session["state"] == "close":
+            st.success("✅ **Promise-to-Pay Confirmed & Logged** — Click **Reset Chat** to start a new simulation.")
+        else:
+            st.info("🛑 **Session Closed** — Click **Reset Chat** to start a new simulation.")
+
     if prompt := st.chat_input("Type your message...", disabled=chat_disabled):
         process_input(prompt)
         st.rerun()
 
+    verified = session["verified"]
+    has_pending = bool(session.get("promise") and not session["promise"].get("confirmed"))
+
     st.markdown("**⚡ Quick Test Scenarios:**")
     r1 = st.columns(4)
-    if r1[0].button("✅ Verify Me", disabled=chat_disabled, use_container_width=True):
+    if r1[0].button("✅ Verify Me", disabled=(chat_disabled or verified), use_container_width=True):
         process_input(VERIFY_TEXT); st.rerun()
-    if r1[1].button("💵 Pay $500 Fri", disabled=chat_disabled, use_container_width=True):
+    if r1[1].button("💵 Pay $500 Fri", disabled=(chat_disabled or not verified), use_container_width=True):
         process_input("I can pay 500 on Friday"); st.rerun()
-    if r1[2].button("👍 Confirm Yes", disabled=chat_disabled, use_container_width=True):
+    if r1[2].button("👍 Confirm Yes", disabled=(chat_disabled or not has_pending), use_container_width=True):
         process_input("Yes, that's right"); st.rerun()
-    if r1[3].button("💼 Lost Job", disabled=chat_disabled, use_container_width=True):
+    if r1[3].button("💼 Lost Job", disabled=(chat_disabled or not verified), use_container_width=True):
         process_input("I lost my job last month and can't pay right now"); st.rerun()
 
     r2 = st.columns(4)
-    if r2[0].button("📅 In 45 Days", disabled=chat_disabled, use_container_width=True):
+    if r2[0].button("📅 In 45 Days", disabled=(chat_disabled or not verified), use_container_width=True):
         process_input("I can pay 500 in 45 days"); st.rerun()
-    if r2[1].button("🧾 Already Paid", disabled=chat_disabled, use_container_width=True):
+    if r2[1].button("🧾 Already Paid", disabled=(chat_disabled or not verified), use_container_width=True):
         process_input("I already paid this"); st.rerun()
     if r2[2].button("👤 Manager", disabled=chat_disabled, use_container_width=True):
         process_input("I want to speak to a manager"); st.rerun()
     if r2[3].button("🛑 Stop (DNC)", disabled=chat_disabled, use_container_width=True):
         process_input("Stop contacting me"); st.rerun()
 
-    if st.button("🔄 Reset Chat", type="secondary", use_container_width=True):
+    if st.button("🔄 Reset Chat", type="primary" if chat_disabled else "secondary", use_container_width=True):
         st.session_state.session = new_session()
         st.session_state.last_result = None
         st.session_state.seconds = None
