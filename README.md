@@ -5,8 +5,8 @@ A stateful, compliance-gated GenAI agent for simulated promise-to-pay negotiatio
 👉 **[Try the Live Demo on Streamlit](https://collections-ai-agent.streamlit.app/)**
 
 ## 🏗️ Architecture: Hybrid State Machine
-1. **Deterministic Python Guardrails:** Identity verification, Mini-Miranda disclosure gating, Do-Not-Contact (DNC) priority, profanity/refusal escalation, and 30-day promise-to-pay validation are handled deterministically in Python.
-2. **LLM Empathy Layer:** The LLM handles natural conversation, financial hardship empathy, and open-ended questions without leaking unverified account details or inventing unauthorized payment terms.
+1. **Deterministic Python Guardrails:** Identity verification, Mini-Miranda disclosure gating, Do-Not-Contact (DNC) priority, profanity/refusal escalation, and 30-day promise-to-pay validation are enforced deterministically in Python.
+2. **LLM Empathy Layer:** The LLM handles natural conversation, financial hardship empathy, and general questions—validated against strict output guardrails so it can never leak unverified data, invent discounts, or hallucinate confirmations.
 
 ```mermaid
 graph TD
