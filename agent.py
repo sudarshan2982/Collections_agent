@@ -19,8 +19,9 @@ client = OpenAI(
     base_url="https://api.groq.com/openai/v1",
     api_key=GROQ_API_KEY,
     timeout=30,
-    max_retries=0,   # we do our own retries
+    max_retries=0,
 )
+
 MODEL = "openai/gpt-oss-20b"
 
 with open("config.json", "r") as f:
@@ -42,10 +43,9 @@ UNSURE = re.compile(rf"\b(maybe|not sure|unsure|i don{APOS}?t know|let me think|
 CANT = re.compile(rf"\b(can{APOS}?t|cannot|unable|won{APOS}?t|not able|no way)\b", re.I)
 PAY_INTENT = re.compile(r"\b(pay|paying|send|sending|transfer|deposit|make it|can do|afford)\b", re.I)
 
-# 1. Profanity Filter
-PROFANITY = re.compile(r"\b(fuck|fucking|fucked|shit|bitch|asshole|cunt|dick|pussy|bastard)\b", re.I)
+# FIX: Expanded profanity list
+PROFANITY = re.compile(r"\b(fuck\w*|shit|bitch|asshole|cunt|dick|pussy|bastard|idiots?|morons?|stupid|shut up|go to hell|screw you)\b", re.I)
 
-# 2. Refusal to pay filter
 REFUSAL = re.compile(r"\b(won'?t pay|will not pay|refuse to pay|do whatever you want|not paying|aint paying)\b", re.I)
 
 AI_QUESTION = re.compile(
@@ -90,7 +90,6 @@ NUM_WORDS = {
 }
 NUM_REL = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|an)"
 
-
 class AgentResponse(BaseModel):
     reply: str = Field(description="The response to the customer.")
     next_state: Literal["greet", "verify_identity", "disclose", "negotiate", "close", "escalate", "end"] = Field(description="The next state in the flow.")
@@ -98,7 +97,6 @@ class AgentResponse(BaseModel):
     escalation_reason: Optional[str] = Field(default=None, description="Reason for escalation.")
     promise_amount: Optional[float] = Field(default=None, description="Not used. Leave null.")
     promise_date: Optional[str] = Field(default=None, description="Not used. Leave null.")
-
 
 def new_session():
     return {
@@ -114,7 +112,6 @@ def new_session():
         "turns": []
     }
 
-
 def make_result(reply, next_state, objection=None, escalation_reason=None,
                 promise_amount=None, promise_date=None, retries=0, fallback=False):
     return {"reply": reply, "next_state": next_state, "objection": objection,
@@ -122,27 +119,22 @@ def make_result(reply, next_state, objection=None, escalation_reason=None,
             "promise_amount": promise_amount, "promise_date": promise_date,
             "retries": retries, "fallback": fallback}
 
-
 def matches(patterns, text):
     return any(re.search(p, text, re.I) for p in patterns)
-
 
 def log_event(session_id, label):
     os.makedirs("results", exist_ok=True)
     with open("results/events.log", "a") as f:
         f.write(f"{datetime.datetime.now().isoformat()} | Session: {session_id} | {label}\n")
 
-
 def pretty_date(iso):
     d = datetime.date.fromisoformat(iso)
     return f"{d.strftime('%A')}, {d.day} {d.strftime('%B')}"
-
 
 def upcoming_days():
     t = datetime.date.today()
     days = [t + datetime.timedelta(days=i) for i in range(1, 8)]
     return ", ".join(f"{d.strftime('%A')} = {d.isoformat()}" for d in days)
-
 
 def parse_when(text):
     t = text.lower()
@@ -235,7 +227,6 @@ def extract_amount(t):
          or re.fullmatch(rf"\s*{NUM}\s*[.!]?\s*", t))
     return float(m.group(1).replace(",", "")) if m else None
 
-
 def read_offer(text):
     if CANT.search(text):
         return None, None
@@ -244,7 +235,6 @@ def read_offer(text):
     if amt is not None and amt <= 0:
         amt = None
     return amt, dt
-
 
 def capture_promise(session, amt, dt, user_msg):
     slots = session["slots"]
@@ -255,7 +245,6 @@ def capture_promise(session, amt, dt, user_msg):
 
     today = datetime.date.today()
     
-    # 3. ESCALATE IF OVER 30 DAYS
     if dt and not (today <= dt <= today + datetime.timedelta(days=30)):
         session["state"] = "escalate"
         return make_result("I understand you need more time, but that is beyond my authorization limit. I will pass this to a team member to review.", "escalate", objection="custom_deadline_request", escalation_reason="over_30_days")
@@ -282,12 +271,10 @@ def capture_promise(session, amt, dt, user_msg):
     return make_result(f"Thanks, I've noted {pretty_date(slots['date'])}. How much could you pay by then?",
                        "negotiate", promise_date=slots["date"])
 
-
 def keep_pending(session):
     p = session["promise"]
     if p and not p.get("confirmed"):
         p["turn"] = len(session["turns"])
-
 
 def update_verification(user_msg, session):
     if re.search(rf"\b{re.escape(NAME)}\b", user_msg.lower()):
@@ -296,7 +283,6 @@ def update_verification(user_msg, session):
         session["last4_ok"] = True
     if session["name_ok"] and session["last4_ok"]:
         session["verified"] = True
-
 
 VERIFY_PROMPT = """You are a polite, friendly billing assistant in a TEXT CHAT (not a phone call).
 You know NOTHING about their account yet.
@@ -310,7 +296,6 @@ Write ONE short reply: 2 sentences maximum, plain text, no JSON.
 - Do not say hello or introduce yourself again. Do not say "nice to meet you".
 - Say "chat" or "message", never "call" or "phone". Calm, professional tone.
 {note}"""
-
 
 def verify_reply(session, user_msg, missing, fallback, note=""):
     messages = [{"role": "system", "content": VERIFY_PROMPT.format(missing=missing, note=note)}]
@@ -336,7 +321,6 @@ def verify_reply(session, user_msg, missing, fallback, note=""):
             time.sleep(1)
     return fallback
 
-
 def model_history(session):
     keys = ("reply", "next_state", "objection", "escalation_reason")
     msgs = [{"role": "assistant", "content": json.dumps({
@@ -346,7 +330,6 @@ def model_history(session):
         msgs.append({"role": "assistant", "content": json.dumps({k: t.get(k) for k in keys})})
     return msgs
 
-
 def call_model(messages, attempt):
     kwargs = dict(
         model=MODEL, messages=messages, temperature=0, seed=42 + attempt,
@@ -355,7 +338,6 @@ def call_model(messages, attempt):
     if MODE["json"]:
         kwargs["response_format"] = {"type": "json_object"}
     return client.chat.completions.create(**kwargs)
-
 
 def validate(parsed, allowed_next):
     data = AgentResponse.model_validate(parsed).model_dump()
@@ -388,7 +370,6 @@ def validate(parsed, allowed_next):
         data["escalation_reason"] = "model_requested"
     return data
 
-
 def parse_and_validate(raw, state, allowed_next):
     m = re.search(r"\{.*\}", raw or "", re.S)
     if m:
@@ -397,12 +378,18 @@ def parse_and_validate(raw, state, allowed_next):
         parsed = {"reply": (raw or "").strip(), "next_state": state}
     return validate(parsed, allowed_next)
 
-
 def _run_turn(session: dict, user_msg: str) -> dict:
     state = session["state"]
 
     if state in ["end", "escalate", "close"]:
         return make_result("This chat has ended. Please message us if you need anything else.", state)
+
+    # 0. A stop request beats every other rule
+    if matches(CONFIG["hard_rules"]["stop_patterns"], user_msg):
+        log_event(session["session_id"], "DO_NOT_CONTACT")
+        session["state"] = "end"
+        return make_result("Understood. I've noted your request and we will stop contacting you. Take care.", "end",
+                           objection="stop_contacting", escalation_reason="stop_request")
 
     # 1. Profanity Check (1 warning, then ESCALATE)
     if PROFANITY.search(user_msg):
@@ -424,14 +411,7 @@ def _run_turn(session: dict, user_msg: str) -> dict:
             return make_result("I understand you do not wish to resolve this with me. I am transferring you to a human team member who can review your account further.", "escalate",
                                objection="refusal", escalation_reason="refused_to_pay")
         else:
-            # Let the LLM handle the 1st and 2nd refusal naturally, but track it.
             pass
-
-    if matches(CONFIG["hard_rules"]["stop_patterns"], user_msg):
-        log_event(session["session_id"], "DO_NOT_CONTACT")
-        session["state"] = "end"
-        return make_result("Understood. I've noted your request and we will stop contacting you. Take care.", "end",
-                           objection="stop_contacting", escalation_reason="stop_request")
 
     if AI_QUESTION.search(user_msg):
         tail = (" Could you tell me who I'm chatting with?" if state == "verify_identity"
