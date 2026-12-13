@@ -11,16 +11,18 @@
     "stop_patterns": [
       "^\\s*stop\\s*[.!]*\\s*$",
       "stop (contacting|calling|texting|messaging)( me)?",
-      "do not (contact|call)", "don'?t (contact|call)",
-      "leave me alone", "take me off"
+      "do not (contact|call|text)", "don'?t (contact|call|text)",
+      "leave me alone", "take me off",
+      "quit (messaging|calling|texting)"
     ],
     "manager_patterns": [
       "\\bmanager\\b", "\\bsupervisor\\b", "\\brepresentative\\b",
       "\\b(real|live) (person|human)\\b",
-      "\\bspeak (to|with) (a )?(human|person)\\b"
+      "\\bspeak (to|with) (a )?(human|person)\\b",
+      "\\bin charge\\b"
     ],
     "wrong_party_patterns": [
-      "wrong (number|person)",
+      "wrong (number|person|guy)",
       "\\b(is not|isn'?t|not) (messi|him|her|me)\\b",
       "isn'?t (here|home|available)",
       "no one (here )?(by|with) that name",
@@ -28,15 +30,17 @@
     ],
     "dispute_patterns": [
       "\\bdispute\\b",
-      "\\b(isn'?t|is not|not) (my|mine)\\b",
+      "\\b(isn'?t|is not|not) (my (debt|account|bill|loan|balance)|mine)\\b",
       "don'?t owe", "do not owe",
-      "never (borrowed|took|opened)", "\\bfraud\\b"
+      "never (borrowed|took|opened)", "\\bfraud\\b",
+      "don'?t recognize", "do not recognize"
     ],
     "already_paid_patterns": [
       "already (paid|settled|cleared)",
       "\\b(i|we)('ve| have) paid\\b",
       "\\b(i|we) paid\\b",
-      "payment (was|has been) (made|sent)"
+      "payment (was|has been) (made|sent)",
+      "settled"
     ]
   }
 }
